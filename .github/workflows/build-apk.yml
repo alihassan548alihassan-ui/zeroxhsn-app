@@ -1,0 +1,164 @@
+name: Build ZEROXHSN APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Project Files
+        run: |
+          mkdir -p build/src/com/hsn/zeroxhsn build/res/mipmap-xxhdpi build/gen build/obj build/dex
+
+          python3 -c '
+          import struct, zlib
+          w, h = 192, 192
+          raw = bytearray()
+          for y in range(h):
+              raw.append(0)
+              for x in range(w):
+                  border = (x < 12 or x >= w - 12 or y < 12 or y >= h - 12)
+                  center = (56 <= x < 136 and 56 <= y < 136)
+                  if border or center:
+                      raw.extend((255, 204, 0, 255))
+                  else:
+                      raw.extend((15, 15, 15, 255))
+          def chunk(tag, data):
+              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+          open("build/res/mipmap-xxhdpi/ic_launcher.png", "wb").write(png)
+          '
+
+          cat << 'EOF' > build/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.hsn.zeroxhsn"
+              android:versionCode="1"
+              android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <application
+                  android:label="ZEROXHSN"
+                  android:icon="@mipmap/ic_launcher"
+                  android:usesCleartextTraffic="true"
+                  android:hardwareAccelerated="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > build/src/com/hsn/zeroxhsn/MainActivity.java
+          package com.hsn.zeroxhsn;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.Window;
+          import android.webkit.DownloadListener;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              private WebView webView;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  requestWindowFeature(Window.FEATURE_NO_TITLE);
+                  if (Build.VERSION.SDK_INT >= 21) {
+                      getWindow().setStatusBarColor(0xFF000000);
+                  }
+
+                  webView = new WebView(this);
+                  webView.setBackgroundColor(0xFF000000);
+
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setAllowFileAccess(true);
+                  s.setJavaScriptCanOpenWindowsAutomatically(true);
+                  s.setUseWideViewPort(true);
+                  s.setLoadWithOverviewMode(true);
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                          if (url.startsWith("http://") || url.startsWith("https://")) {
+                              return false;
+                          }
+                          try {
+                              startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                          } catch (Exception ignored) {}
+                          return true;
+                      }
+                  });
+
+                  webView.setDownloadListener(new DownloadListener() {
+                      @Override
+                      public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
+                          try {
+                              startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                          } catch (Exception ignored) {}
+                      }
+                  });
+
+                  setContentView(webView);
+                  webView.loadUrl("https://zeroxhsn.blogspot.com/");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
+      - name: Compile and Sign APK
+        run: |
+          cd build
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          ANDROID_JAR=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)
+
+          "$BT/aapt2" compile --dir res -o compiled_res.zip
+          "$BT/aapt2" link -o unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java gen compiled_res.zip
+
+          javac --release 8 -cp "$ANDROID_JAR" -d obj gen/com/hsn/zeroxhsn/R.java src/com/hsn/zeroxhsn/MainActivity.java
+          "$BT/d8" --release --output dex --lib "$ANDROID_JAR" $(find obj -name "*.class")
+
+          cp unsigned.apk unaligned.apk
+          zip -j unaligned.apk dex/classes.dex
+          "$BT/zipalign" -f -p 4 unaligned.apk ZEROXHSN.apk
+
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ZEROXHSN,O=HSN,C=PK"
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android ZEROXHSN.apk
+
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: ZEROXHSN v1.0
+          files: build/ZEROXHSN.apk
+          
