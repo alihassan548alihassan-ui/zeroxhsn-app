@@ -12,35 +12,45 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
       - name: Setup Project Files
         run: |
           mkdir -p build/src/com/hsn/zeroxhsn build/res/mipmap-xxhdpi build/gen build/obj build/dex
 
-          python3 -c '
-          import struct, zlib
-          w, h = 192, 192
-          raw = bytearray()
-          for y in range(h):
-              raw.append(0)
-              for x in range(w):
-                  border = (x < 12 or x >= w - 12 or y < 12 or y >= h - 12)
-                  center = (56 <= x < 136 and 56 <= y < 136)
-                  if border or center:
-                      raw.extend((255, 204, 0, 255))
-                  else:
-                      raw.extend((15, 15, 15, 255))
-          def chunk(tag, data):
-              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
-          open("build/res/mipmap-xxhdpi/ic_launcher.png", "wb").write(png)
-          '
+          if [ -f "icon.png" ]; then
+            if ! command -v convert >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+            fi
+            convert icon.png -resize 192x192! PNG32:build/res/mipmap-xxhdpi/ic_launcher.png
+          else
+            python3 -c '
+            import struct, zlib
+            w, h = 192, 192
+            raw = bytearray()
+            for y in range(h):
+                raw.append(0)
+                for x in range(w):
+                    border = (x < 12 or x >= w - 12 or y < 12 or y >= h - 12)
+                    center = (56 <= x < 136 and 56 <= y < 136)
+                    if border or center:
+                        raw.extend((255, 204, 0, 255))
+                    else:
+                        raw.extend((15, 15, 15, 255))
+            def chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+            open("build/res/mipmap-xxhdpi/ic_launcher.png", "wb").write(png)
+            '
+          fi
 
           cat << 'EOF' > build/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.hsn.zeroxhsn"
-              android:versionCode="1"
-              android:versionName="1.0">
+              android:versionCode="2"
+              android:versionName="1.1">
               <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
